@@ -33,6 +33,13 @@ irw_filter(
   country = NULL,
   domain = NULL,
   choice_object = NULL,
+  levels_labelled = NULL,
+  n_vars = NULL,
+  n_obs = NULL,
+  n_samples = NULL,
+  matrix_type = NULL,
+  is_pd = NULL,
+  framework = NULL,
   source = "core",
   comp = FALSE,
   sim = FALSE,
@@ -169,16 +176,57 @@ neighbour), \code{policy}, \code{scenario} (a situation or case), \code{product_
 \code{place}, \code{organisation} or \code{message} (a text or media artefact judged as
 such). Any value named matches.}
 
-\item{source}{Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"}, or \code{"rank"}.
+\item{levels_labelled}{Character vector. Conjoint-only: whether a table's
+attribute levels are the text respondents saw. \code{"full"}: every attribute
+holds displayed text. \code{"partial"}: some attributes hold only the
+deposit's codes, in columns named \verb{attr_<name>_code}, because no source
+gives their text. \code{"none"}: every attribute is coded. Codes say which
+profiles share a level, which is enough for position, task-order and
+heterogeneity analyses and for effects within a table, but not what a
+level was, so they cannot be compared across tables. Any value named
+matches; the default \code{NULL} keeps every table. Pass \code{"full"} for tables
+whose levels are all text.}
+
+\item{n_vars}{Numeric. Covariance-only: range on the most variables in
+any one sample's matrix, e.g. \code{c(10, Inf)}.}
+
+\item{n_obs}{Numeric. Covariance-only: range on the observations summed
+over a table's samples.}
+
+\item{n_samples}{Numeric. Covariance-only: range on the number of matrices
+in a table; \code{c(2, Inf)} keeps the multi-sample tables, such as the
+meta-analytic SEM corpora.}
+
+\item{matrix_type}{Character vector. Covariance-only: the kind of
+correlation, as recorded (\code{"pearson"}, \code{"spearman"}, \code{"polychoric"}, ...,
+or \code{"unknown"}); a table matches when ANY of its matrices is of a type
+named. A value no table carries is an error that lists the values in use.}
+
+\item{is_pd}{Logical. Covariance-only: \code{TRUE} keeps tables whose every
+matrix is positive definite (judged on the complete part where the source
+left cells blank); \code{FALSE} keeps tables with at least one that is not.}
+
+\item{framework}{Character vector. Covariance-only: the theory a matrix was
+assembled to test (e.g. \code{"TPB"}, \code{"TAM"}, \code{"HAPA"}; the closed list is in
+the irw repo's \code{data/covariance/README.md}, "Subject tags"). Most tables
+have none. A table matches when it has ANY of the values named.}
+
+\item{source}{Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"}, \code{"rank"}, or \code{"cov"}.
 For \code{"rank"} the usable filter is \code{license}; the other criteria name columns
 its metadata does not have and are refused by name. Filter on the design
 facts (method, seats, positions offered, ...) with
 \code{irw_metadata(source = "rank")} directly.
 For \code{"conj"} the filters are \code{n_respondents}, \code{n_attributes}, \code{outcome},
-\code{country}, \code{domain}, \code{choice_object} and \code{license}; see \code{\link[=irw_metadata]{irw_metadata()}}
+\code{country}, \code{domain}, \code{choice_object}, \code{levels_labelled} and \code{license}; see \code{\link[=irw_metadata]{irw_metadata()}}
 with \code{source = "conj"} for the other design facts. The two tag columns are
 defined in the irw repo's \code{data/conjoint/README.md} ("Topic tags").
-Tag filters require \code{"core"} or \code{"nom"}.}
+For \code{"cov"} (published correlation and covariance matrices) the filters
+are \code{n_vars}, \code{n_obs}, \code{n_samples}, \code{matrix_type}, \code{is_pd}, the subject
+tags \code{construct_type}, \code{sample} and \code{framework}, and \code{license}; each
+answers per table, which can hold several samples' matrices.
+\code{construct_type} and \code{sample} take core's values, so one value finds core
+and covariance tables alike.
+Other tag filters require \code{"core"} or \code{"nom"}.}
 
 \item{comp}{Deprecated. Use \code{source = "comp"} instead.}
 
@@ -289,6 +337,11 @@ irw_filter(source = "conj", outcome = "rating", country = c("US", "GB"))
 irw_filter(source = "conj", domain = "immigration_asylum")          # the immigration conjoints
 irw_filter(source = "conj", domain = c("candidate_choice", "parties_platforms"),
            choice_object = "person")
+irw_filter(source = "conj", levels_labelled = "full")               # level text throughout
+irw_filter(source = "cov", n_samples = c(2, Inf))     # meta-analytic SEM corpora
+irw_filter(source = "cov", matrix_type = "pearson", is_pd = TRUE)
+irw_filter(source = "cov", construct_type = "Personality")  # personality matrices
+irw_filter(source = "cov", framework = "TPB")               # theory-of-planned-behaviour matrices
 }
 \dontshow{\}) # examplesIf}
 }

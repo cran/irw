@@ -112,6 +112,8 @@ irw_save_bibtex <- function(table_names,
     .fetch_conj_biblio_table()
   } else if (source == "rank") {
     .fetch_rank_biblio_table()
+  } else if (source == "cov") {
+    .fetch_cov_biblio_table()
   } else {
     .fetch_biblio_table()
   }

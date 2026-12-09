@@ -189,7 +189,8 @@ irw_license_options <- function(source = "core", comp = FALSE, sim = FALSE, nom 
          nom = .fetch_nominal_biblio_table(),
          comp = .fetch_comps_biblio_table(),
          conj = .fetch_conj_biblio_table(),
-         rank = .fetch_rank_biblio_table())
+         rank = .fetch_rank_biblio_table(),
+         cov = .fetch_cov_biblio_table())
 }
 
 ## Conjoint filters (source = "conj"), over conj_metadata:
@@ -204,12 +205,16 @@ irw_license_options <- function(source = "core", comp = FALSE, sim = FALSE, nom 
 ##             requested value is among its tags;
 ##   choice_object  what one profile represents (person, policy, ...), one
 ##             value per table; ANY of the requested values matches;
+##   levels_labelled  "full", "partial" and/or "none": whether a table's
+##             attributes hold the level text respondents saw or, as
+##             attr_<name>_code, only the deposit's codes (irw repo
+##             data/conjoint/README.md, "Coded attributes"); ANY value matches;
 ##   license   as for every source, from conj_biblio.
 ## The two tag vocabularies are closed sets kept in the irw repo, not here: a
 ## requested value that no table carries is an error naming the values that
 ## exist, since "0 tables matched" would read as an absence of data.
 .irw_conj_filters <- c("n_respondents", "n_attributes", "outcome", "country",
-                       "domain", "choice_object", "license")
+                       "domain", "choice_object", "levels_labelled", "license")
 
 .irw_split_conj_tags <- function(x) {
   lapply(strsplit(.irw_na_to_empty(x), ";", fixed = TRUE), function(h) tolower(trimws(h)))
@@ -243,7 +248,8 @@ irw_license_options <- function(source = "core", comp = FALSE, sim = FALSE, nom 
 
 .irw_filter_conj_impl <- function(n_respondents = NULL, n_attributes = NULL,
                                   outcome = NULL, country = NULL,
-                                  domain = NULL, choice_object = NULL, license = NULL) {
+                                  domain = NULL, choice_object = NULL,
+                                  levels_labelled = NULL, license = NULL) {
   meta <- .fetch_conj_metadata_table()
   need <- c("table", "n_respondents", "n_attributes", "outcomes", "country")
   if (!all(need %in% names(meta))) {
@@ -260,6 +266,22 @@ irw_license_options <- function(source = "core", comp = FALSE, sim = FALSE, nom 
     }
     meta <- .irw_filter_conj_tag(meta, full, column, value)
     if (nrow(meta) == 0L) return(.irw_filter_no_match(column, value))
+  }
+
+  if (!is.null(levels_labelled)) {
+    allowed <- c("full", "partial", "none")
+    if (!is.character(levels_labelled) || !length(levels_labelled) || anyNA(levels_labelled) ||
+        !all(tolower(levels_labelled) %in% allowed)) {
+      stop("'levels_labelled' must be one or more of \"full\", \"partial\", \"none\".")
+    }
+    if (!"levels_labelled" %in% names(meta)) {
+      stop("The conjoint metadata in this irw_meta release has no 'levels_labelled' column; ",
+           "it was added for coded attributes (ben-domingue/irw#3474). ",
+           "Call irw_use_version() with a newer release.")
+    }
+    meta <- meta[!is.na(meta$levels_labelled) &
+                   meta$levels_labelled %in% tolower(levels_labelled), , drop = FALSE]
+    if (nrow(meta) == 0L) return(.irw_filter_no_match("levels_labelled", levels_labelled))
   }
 
   if (!is.null(license)) {
@@ -299,6 +321,112 @@ irw_license_options <- function(source = "core", comp = FALSE, sim = FALSE, nom 
   }
 
   sort(unique(meta$table))
+}
+
+## Covariance filters (source = "cov"), over cov_metadata collapsed to one row
+## per table (cov_metadata has one row per matrix, table x sample):
+##   n_vars     numeric range on the most variables in any one sample;
+##   n_obs      numeric range on the observations summed over samples;
+##   n_samples  numeric range on the number of matrices in the table;
+##   matrix_type  the kind of correlation as recorded (pearson, spearman,
+##              unknown, ...): the table has a matrix of ANY type named; a value
+##              no table carries is an error listing those in use;
+##   is_pd      TRUE keeps tables whose every matrix is positive definite
+##              (judged on the complete part where cells are blank), FALSE
+##              tables with at least one that is not;
+##   construct_type, sample  core's tag columns with core's values, comma-
+##              joined (irw repo data/covariance/README.md, "Subject tags",
+##              ben-domingue/irw#3645): the table matches when ANY requested
+##              value is among its tags, as in core;
+##   framework  the theory a matrix was assembled to test (TPB, TAM, ...),
+##              a closed cov-only list; ANY requested value matches;
+##              for all three, a value no table carries is an error listing
+##              those in use, and untagged tables never match;
+##   license    as for every source, from cov_biblio.
+.irw_cov_filters <- c("n_vars", "n_obs", "n_samples", "matrix_type", "is_pd",
+                      "construct_type", "sample", "framework", "license")
+
+.irw_filter_cov_impl <- function(n_vars = NULL, n_obs = NULL, n_samples = NULL,
+                                 matrix_type = NULL, is_pd = NULL,
+                                 construct_type = NULL, sample = NULL, framework = NULL,
+                                 license = NULL) {
+  meta <- as.data.frame(.fetch_cov_metadata_table())
+  need <- c("table", "n_vars", "n_obs", "matrix_type", "is_pd")
+  if (!all(need %in% names(meta))) {
+    stop("Covariance metadata table must contain columns: ",
+         paste0("'", need, "'", collapse = ", "), ".")
+  }
+  if (!is.null(matrix_type) && (!is.character(matrix_type) || !length(matrix_type))) {
+    stop("'matrix_type' must be a character vector, e.g. \"polychoric\".", call. = FALSE)
+  }
+  if (!is.null(is_pd) && !(is.logical(is_pd) && length(is_pd) == 1L && !is.na(is_pd))) {
+    stop("'is_pd' must be TRUE or FALSE.", call. = FALSE)
+  }
+  pd <- tolower(as.character(meta$is_pd)) %in% c("true", "1")
+  per <- do.call(rbind, lapply(split(seq_len(nrow(meta)), meta$table), function(i) data.frame(
+    table = meta$table[i[1]],
+    n_vars = suppressWarnings(max(as.numeric(meta$n_vars[i]), na.rm = TRUE)),
+    n_obs = sum(as.numeric(meta$n_obs[i]), na.rm = TRUE),
+    n_samples = length(i),
+    all_pd = all(pd[i]),
+    types = paste0(";", paste(unique(tolower(meta$matrix_type[i])), collapse = ";"), ";"),
+    stringsAsFactors = FALSE)))
+  for (column in c("construct_type", "sample", "framework")) {
+    value <- get(column)
+    if (is.null(value)) next
+    if (!is.character(value) || !length(value) || anyNA(value) || !all(nzchar(value))) {
+      stop(sprintf("'%s' must be a character vector of tag values, e.g. ", column),
+           switch(column, construct_type = "\"Personality\".", sample = "\"Educational\".",
+                  framework = "\"TPB\"."), call. = FALSE)
+    }
+    if (!column %in% names(meta)) {
+      stop(sprintf("The covariance metadata in this irw_meta release has no '%s' column; ", column),
+           "subject tags were first published after 2026-11-19. Call irw_use_version() with a newer release.",
+           call. = FALSE)
+    }
+    tags_of <- lapply(split(meta[[column]], meta$table), function(x) {
+      unique(unlist(lapply(unique(x[!is.na(x)]), .irw_split_tags), use.names = FALSE))
+    })
+    known <- sort(unique(unlist(tags_of, use.names = FALSE)))
+    unknown <- setdiff(value, known)
+    if (length(unknown)) {
+      stop(sprintf("Unknown %s value(s): %s. In use: %s.", column,
+                   paste0("\"", unknown, "\"", collapse = ", "), paste(known, collapse = ", ")),
+           call. = FALSE)
+    }
+    hit <- names(tags_of)[vapply(tags_of, function(h) any(value %in% h), logical(1))]
+    per <- per[per$table %in% hit, , drop = FALSE]
+    if (!nrow(per)) return(.irw_filter_no_match(column, value))
+  }
+  if (!is.null(matrix_type)) {
+    known <- sort(unique(tolower(meta$matrix_type[!is.na(meta$matrix_type)])))
+    unknown <- setdiff(tolower(matrix_type), known)
+    if (length(unknown)) {
+      stop("Unknown matrix_type value(s): ", paste0("\"", unknown, "\"", collapse = ", "),
+           ". In use: ", paste(known, collapse = ", "), ".", call. = FALSE)
+    }
+    hit <- Reduce(`|`, lapply(tolower(matrix_type), function(t) grepl(paste0(";", t, ";"), per$types, fixed = TRUE)))
+    per <- per[hit, , drop = FALSE]
+    if (!nrow(per)) return(.irw_filter_no_match("matrix_type", matrix_type))
+  }
+  if (!is.null(is_pd)) {
+    per <- per[per$all_pd == is_pd, , drop = FALSE]
+    if (!nrow(per)) return(.irw_filter_no_match("is_pd", is_pd))
+  }
+  for (nm in c("n_vars", "n_obs", "n_samples")) {
+    rng <- get(nm)
+    if (is.null(rng)) next
+    if (length(rng) == 1L) rng <- rep(rng, 2)
+    per <- per[!is.na(per[[nm]]) & per[[nm]] >= rng[1] & per[[nm]] <= rng[2], , drop = FALSE]
+    if (!nrow(per)) return(.irw_filter_no_match(nm, rng))
+  }
+  if (!is.null(license)) {
+    bib <- .fetch_cov_biblio_table()
+    keep <- bib$table[!is.na(bib$Derived_License) & bib$Derived_License %in% license]
+    per <- per[per$table %in% keep, , drop = FALSE]
+    if (!nrow(per)) return(.irw_filter_no_match("license", license))
+  }
+  sort(unique(per$table))
 }
 
 .irw_filter_comp_impl <- function(n_responses = NULL,
@@ -482,16 +610,50 @@ irw_license_options <- function(source = "core", comp = FALSE, sim = FALSE, nom 
 #'   neighbour), `policy`, `scenario` (a situation or case), `product_service`,
 #'   `place`, `organisation` or `message` (a text or media artefact judged as
 #'   such). Any value named matches.
-#' @param source Character. The data family: `"core"` (default), `"nom"`, `"sim"`, `"comp"`, `"conj"`, or `"rank"`.
+#' @param levels_labelled Character vector. Conjoint-only: whether a table's
+#'   attribute levels are the text respondents saw. `"full"`: every attribute
+#'   holds displayed text. `"partial"`: some attributes hold only the
+#'   deposit's codes, in columns named `attr_<name>_code`, because no source
+#'   gives their text. `"none"`: every attribute is coded. Codes say which
+#'   profiles share a level, which is enough for position, task-order and
+#'   heterogeneity analyses and for effects within a table, but not what a
+#'   level was, so they cannot be compared across tables. Any value named
+#'   matches; the default `NULL` keeps every table. Pass `"full"` for tables
+#'   whose levels are all text.
+#' @param n_vars Numeric. Covariance-only: range on the most variables in
+#'   any one sample's matrix, e.g. `c(10, Inf)`.
+#' @param n_obs Numeric. Covariance-only: range on the observations summed
+#'   over a table's samples.
+#' @param n_samples Numeric. Covariance-only: range on the number of matrices
+#'   in a table; `c(2, Inf)` keeps the multi-sample tables, such as the
+#'   meta-analytic SEM corpora.
+#' @param matrix_type Character vector. Covariance-only: the kind of
+#'   correlation, as recorded (`"pearson"`, `"spearman"`, `"polychoric"`, ...,
+#'   or `"unknown"`); a table matches when ANY of its matrices is of a type
+#'   named. A value no table carries is an error that lists the values in use.
+#' @param is_pd Logical. Covariance-only: `TRUE` keeps tables whose every
+#'   matrix is positive definite (judged on the complete part where the source
+#'   left cells blank); `FALSE` keeps tables with at least one that is not.
+#' @param framework Character vector. Covariance-only: the theory a matrix was
+#'   assembled to test (e.g. `"TPB"`, `"TAM"`, `"HAPA"`; the closed list is in
+#'   the irw repo's `data/covariance/README.md`, "Subject tags"). Most tables
+#'   have none. A table matches when it has ANY of the values named.
+#' @param source Character. The data family: `"core"` (default), `"nom"`, `"sim"`, `"comp"`, `"conj"`, `"rank"`, or `"cov"`.
 #'   For `"rank"` the usable filter is `license`; the other criteria name columns
 #'   its metadata does not have and are refused by name. Filter on the design
 #'   facts (method, seats, positions offered, ...) with
 #'   `irw_metadata(source = "rank")` directly.
 #'   For `"conj"` the filters are `n_respondents`, `n_attributes`, `outcome`,
-#'   `country`, `domain`, `choice_object` and `license`; see [irw_metadata()]
+#'   `country`, `domain`, `choice_object`, `levels_labelled` and `license`; see [irw_metadata()]
 #'   with `source = "conj"` for the other design facts. The two tag columns are
 #'   defined in the irw repo's `data/conjoint/README.md` ("Topic tags").
-#'   Tag filters require `"core"` or `"nom"`.
+#'   For `"cov"` (published correlation and covariance matrices) the filters
+#'   are `n_vars`, `n_obs`, `n_samples`, `matrix_type`, `is_pd`, the subject
+#'   tags `construct_type`, `sample` and `framework`, and `license`; each
+#'   answers per table, which can hold several samples' matrices.
+#'   `construct_type` and `sample` take core's values, so one value finds core
+#'   and covariance tables alike.
+#'   Other tag filters require `"core"` or `"nom"`.
 #' @param comp Deprecated. Use `source = "comp"` instead.
 #' @param sim Deprecated. Use `source = "sim"` instead.
 #' @param nom Deprecated. Use `source = "nom"` instead.
@@ -546,6 +708,11 @@ irw_license_options <- function(source = "core", comp = FALSE, sim = FALSE, nom 
 #' irw_filter(source = "conj", domain = "immigration_asylum")          # the immigration conjoints
 #' irw_filter(source = "conj", domain = c("candidate_choice", "parties_platforms"),
 #'            choice_object = "person")
+#' irw_filter(source = "conj", levels_labelled = "full")               # level text throughout
+#' irw_filter(source = "cov", n_samples = c(2, Inf))     # meta-analytic SEM corpora
+#' irw_filter(source = "cov", matrix_type = "pearson", is_pd = TRUE)
+#' irw_filter(source = "cov", construct_type = "Personality")  # personality matrices
+#' irw_filter(source = "cov", framework = "TPB")               # theory-of-planned-behaviour matrices
 #' }
 #' @export
 irw_filter <- function(n_responses = NULL,
@@ -576,6 +743,13 @@ irw_filter <- function(n_responses = NULL,
                        country = NULL,
                        domain = NULL,
                        choice_object = NULL,
+                       levels_labelled = NULL,
+                       n_vars = NULL,
+                       n_obs = NULL,
+                       n_samples = NULL,
+                       matrix_type = NULL,
+                       is_pd = NULL,
+                       framework = NULL,
                        source = "core",
                        comp = FALSE,
                        sim = FALSE,
@@ -590,7 +764,7 @@ irw_filter <- function(n_responses = NULL,
                "responses_per_participant", "responses_per_item",
                "difficulty_spread", "mean_item_rest_r", "mean_abs_item_rest_r",
                "prop_items_extreme", "density", "n_actors", "n_respondents",
-               "n_attributes")) {
+               "n_attributes", "n_vars", "n_obs", "n_samples")) {
     .irw_check_numeric_filter(nm, get(nm))
   }
 
@@ -600,7 +774,8 @@ irw_filter <- function(n_responses = NULL,
 
   conj_only <- list(n_respondents = n_respondents, n_attributes = n_attributes,
                     outcome = outcome, country = country,
-                    domain = domain, choice_object = choice_object)
+                    domain = domain, choice_object = choice_object,
+                    levels_labelled = levels_labelled)
   conj_only <- conj_only[vapply(conj_only, Negate(is.null), logical(1))]
   if (length(conj_only) > 0L && source != "conj") {
     stop("These filters are only available when `source = \"conj\"`: ",
@@ -618,6 +793,40 @@ irw_filter <- function(n_responses = NULL,
     primary_language_s_ = primary_language_s_
   )
   tag_filters <- tag_filters[vapply(tag_filters, Negate(is.null), logical(1))]
+
+  cov_only <- list(n_vars = n_vars, n_obs = n_obs, n_samples = n_samples,
+                   matrix_type = matrix_type, is_pd = is_pd, framework = framework)
+  cov_only <- cov_only[vapply(cov_only, Negate(is.null), logical(1))]
+  if (length(cov_only) > 0L && source != "cov") {
+    stop("These filters are only available when `source = \"cov\"`: ",
+         paste(names(cov_only), collapse = ", "), ".")
+  }
+  if (source == "cov") {
+    other <- list(
+      n_responses = n_responses, n_categories = n_categories, n_participants = n_participants,
+      n_items = n_items, responses_per_participant = responses_per_participant,
+      responses_per_item = responses_per_item,
+      difficulty_spread = difficulty_spread, mean_item_rest_r = mean_item_rest_r,
+      mean_abs_item_rest_r = mean_abs_item_rest_r,
+      prop_items_extreme = prop_items_extreme,
+      density = if (density_supplied) density else NULL, var = var,
+      longitudinal = longitudinal, n_actors = n_actors, collection = collection,
+      n_respondents = n_respondents, n_attributes = n_attributes, outcome = outcome,
+      country = country, domain = domain, choice_object = choice_object,
+      levels_labelled = levels_labelled
+    )
+    other <- c(other, tag_filters[setdiff(names(tag_filters), c("construct_type", "sample"))])
+    other <- other[vapply(other, Negate(is.null), logical(1))]
+    if (length(other) > 0L) {
+      stop("These filters are not available for `source = \"cov\"`: ",
+           paste(names(other), collapse = ", "), ". Covariance filters: ",
+           paste(.irw_cov_filters, collapse = ", "), ".")
+    }
+    return(.irw_filter_cov_impl(n_vars = n_vars, n_obs = n_obs, n_samples = n_samples,
+                                matrix_type = matrix_type, is_pd = is_pd,
+                                construct_type = construct_type, sample = sample,
+                                framework = framework, license = license))
+  }
 
   if (source == "conj") {
     other <- list(
@@ -640,7 +849,7 @@ irw_filter <- function(n_responses = NULL,
     return(.irw_filter_conj_impl(n_respondents = n_respondents, n_attributes = n_attributes,
                                  outcome = outcome, country = country,
                                  domain = domain, choice_object = choice_object,
-                                 license = license))
+                                 levels_labelled = levels_labelled, license = license))
   }
 
   if (source == "comp") {
@@ -907,7 +1116,9 @@ irw_filter <- function(n_responses = NULL,
     }
   }
 
-  return(sort(metadata$table))
+  # unique(): cov_metadata has one row per matrix (table x sample), so a
+  # multi-sample table would otherwise be listed once per sample.
+  return(sort(unique(metadata$table)))
 }
 
 

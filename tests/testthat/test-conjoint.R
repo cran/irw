@@ -21,7 +21,6 @@ test_that("irw_save_bibtex(source = \"conj\") reads conj_biblio", {
 })
 
 test_that("the conj metadata fetcher reads conj_metadata, filtered to live tables", {
-  # Not via irw_metadata(): test-collections.R's mock of it outlives that file (Rpkg#187).
   local_irw_binding(".irw_env", new.env())
   read <- character()
   local_mocked_bindings(
@@ -34,6 +33,11 @@ test_that("the conj metadata fetcher reads conj_metadata, filtered to live table
   m <- irw:::.fetch_conj_metadata_table()
   expect_identical(read, "conj_metadata")
   expect_identical(m$table, "kreps_2020_covid_vaccine")
+})
+
+test_that("irw_metadata(source = \"conj\") dispatches to the conj fetcher", {
+  local_mocked_bindings(.fetch_conj_metadata_table = function() tibble::tibble(table = "x"))
+  expect_identical(irw_metadata(source = "conj")$table, "x")
 })
 
 test_that("irw_info() on a conj table reads conj_biblio", {
@@ -60,7 +64,8 @@ fake_conj_meta <- function() tibble::tibble(
   country = c("US", "AT;DE;GB", "GB", "TR"),
   domain = c("candidate_choice", "immigration_asylum", "health_covid;consumer_products",
              "social_identity_interpersonal"),
-  choice_object = c("person", "person", "product_service", "person"))
+  choice_object = c("person", "person", "product_service", "person"),
+  levels_labelled = c("full", "partial", "full", "none"))
 fake_conj_bib <- function() tibble::tibble(
   table = c("a_us_choice", "b_pooled_both", "c_gb_rating", "d_named"),
   Derived_License = c("CC0 1.0", "CC0 1.0", "CC BY 4.0", "CC0 1.0"))
@@ -103,6 +108,21 @@ test_that("the topic-tag filters explain an irw_meta release without the columns
   local_mocked_bindings(.fetch_conj_metadata_table = old, .fetch_conj_biblio_table = fake_conj_bib)
   expect_error(irw_filter(source = "conj", domain = "health_covid"), "no 'domain' column")
   expect_identical(suppressMessages(irw_filter(source = "conj", country = "US")), "a_us_choice")
+})
+
+test_that("irw_filter(source = \"conj\") filters on levels_labelled (#3474)", {
+  local_mocked_bindings(.fetch_conj_metadata_table = fake_conj_meta,
+                        .fetch_conj_biblio_table = fake_conj_bib)
+  f <- function(...) suppressMessages(irw_filter(source = "conj", ...))
+  expect_identical(f(levels_labelled = "full"), c("a_us_choice", "c_gb_rating"))
+  expect_identical(f(levels_labelled = c("partial", "NONE")), c("b_pooled_both", "d_named"))
+  expect_identical(f(levels_labelled = "full", outcome = "choice"), "a_us_choice")
+  expect_error(f(levels_labelled = "text"), "full")
+  expect_error(f(levels_labelled = TRUE), "full")
+  expect_error(irw_filter(levels_labelled = "full"), "only available when `source = \"conj\"`")
+  old <- function() fake_conj_meta()[, setdiff(names(fake_conj_meta()), "levels_labelled")]
+  local_mocked_bindings(.fetch_conj_metadata_table = old)
+  expect_error(f(levels_labelled = "full"), "no 'levels_labelled' column")
 })
 
 test_that("conj filters and other sources' filters do not cross", {
@@ -165,8 +185,7 @@ test_that(".initialize_datasource(\"conj\") opens every conj shard, cached, sear
   local_two_conj_shards()
   opened <- character(0)
   local_mocked_bindings(
-    .irw_open_dataset = function(spec) { opened <<- c(opened, spec$dataset); spec$dataset },
-    .env = asNamespace("irw")
+    .irw_open_dataset = function(spec) { opened <<- c(opened, spec$dataset); spec$dataset }
   )
   ds <- irw:::.initialize_datasource("conj")
   expect_equal(ds, list("irw_conjoint:5wjx", "irw_conjoint_2:zzzz"))
@@ -184,8 +203,7 @@ test_that("an unreleased conj shard is skipped with a warning rather than failin
         stop("[403 insufficient_scope] missing the required scope(s): data.edit")
       }
       spec$dataset
-    },
-    .env = asNamespace("irw")
+    }
   )
   expect_warning(ds <- irw:::.initialize_datasource("conj"), "unavailable IRW datasource")
   expect_equal(ds, list("irw_conjoint:5wjx"))
@@ -199,8 +217,7 @@ test_that("irw_list_tables(source = \"conj\") flags a table name present in two 
   local_mocked_bindings(
     .initialize_datasource = function(source = "core", ...) {
       list(fake_ds(c("alpha_2024", "shared_2025")), fake_ds(c("shared_2025", "zeta_2026")))
-    },
-    .env = asNamespace("irw")
+    }
   )
   expect_warning(out <- irw_list_tables(source = "conj"),
                  "appear in more than one conj shard: shared_2025")

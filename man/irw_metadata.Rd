@@ -7,7 +7,7 @@
 irw_metadata(source = "core", sim = FALSE, comp = FALSE, nom = FALSE)
 }
 \arguments{
-\item{source}{Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"} (conjoint experiments; see \code{\link{irw_conj_long}}), or \code{"rank"} (rankings; see \code{\link{irw_rank_compress}}).}
+\item{source}{Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"} (conjoint experiments; see \code{\link{irw_conj_long}}), \code{"rank"} (rankings; see \code{\link{irw_rank_compress}}), or \code{"cov"} (published correlation and covariance matrices: one row per matrix, that is per table and \code{group}, with \code{n_vars}, \code{n_obs}, \code{stat}, \code{has_sd}, \code{has_mean}, \code{min_eigenvalue}, \code{is_pd}, \code{n_missing_cells} and the matrix's record: \code{matrix_type}, \code{missing}, \code{population}, \code{source_citation}, \code{source_location}, \code{via}, \code{capture}, \code{verified}, \code{licence}, \code{licence_source}, \code{notes}).}
 
 \item{sim}{Deprecated. Use \code{source = "sim"} instead.}
 
@@ -34,11 +34,16 @@ conjoint experiment: \code{n_respondents}, \code{n_rows}, \code{n_tasks},
 \code{domain} (what the study is about; one or more values joined with
 \code{";"}, primary first) and \code{choice_object} (what one profile
 represents). Both are filters in \code{\link{irw_filter}}, which documents
-their vocabularies.
+their vocabularies. \code{levels_labelled} is \code{full} when every
+attribute holds the level text respondents saw, \code{partial} or
+\code{none} when some or all hold only the deposit's codes (columns named
+\code{attr_<name>_code}); it is a filter too.
 
 For \code{source = "rank"} a row is one rankings table: the counts
 \code{n_respondents}, \code{n_rows}, \code{n_tasks}, \code{n_items},
-\code{max_resp} (highest position marked) and \code{n_duplicate_marks},
+\code{max_resp} (highest position marked), \code{n_duplicate_marks} and
+\code{n_tied_ballots} (rankings with two items at one position; see
+\code{\link{irw_rank_compress}}),
 and the design record (\code{method}, \code{seats}, \code{n_positions},
 \code{n_candidates}, \code{n_ballots_cast}, \code{n_ballots_with_marks},
 \code{jurisdiction}, \code{date}, \code{office}, ...), whose codes are

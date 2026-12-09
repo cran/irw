@@ -92,7 +92,8 @@
 
 
 # helper for multiple redivis datasets
-.irw_sources <- c("core", "nom", "sim", "comp", "conj", "rank")
+.irw_sources <- c("core", "nom", "sim", "comp", "conj", "rank", "cov")
+
 
 #' Resolve data source from \code{source} or deprecated \code{nom}/\code{sim}/\code{comp}
 #'
@@ -329,6 +330,7 @@
          core = "warehouse",
          conj = "conjoint shard",
          rank = "rankings shard",
+         cov = "covariance dataset",
          paste(source, "dataset"))
 }
 

@@ -92,6 +92,36 @@
   .irw_env$conj_metadata_tibble
 }
 
+## The covariance source's metadata (irw_meta cov_metadata, written by
+## src/metadata/22_cov.R): one row per table x group (one matrix), with counts
+## from the matrix (n_vars, n_obs, stat, has_sd, has_mean, min_eigenvalue,
+## is_pd, n_missing_cells) and the matrices.csv record (matrix_type, missing,
+## population, source_citation, source_location, via, capture, verified,
+## licence, licence_source, notes).
+# For irw_fetch()'s published-order sort: never fails a fetch over metadata.
+.fetch_cov_metadata_table_safe <- function() {
+  tryCatch(.fetch_cov_metadata_table(), error = function(e) NULL)
+}
+
+.fetch_cov_metadata_table <- function() {
+  dataset <- .irw_open_meta_dataset()
+  latest_version_tag <- dataset$properties$version$tag
+
+  if (!is.null(latest_version_tag) &&
+      exists("cov_metadata_tibble", envir = .irw_env) &&
+      exists("cov_metadata_version", envir = .irw_env) &&
+      identical(.irw_env$cov_metadata_version, latest_version_tag)) {
+    return(.irw_env$cov_metadata_tibble)
+  }
+
+  table <- dataset$table("cov_metadata")
+  metadata_tibble <- table$to_tibble()
+  .irw_env$cov_metadata_tibble <- .irw_filter_rows_to_live_tables(metadata_tibble, source = "cov")
+  .irw_env$cov_metadata_version <- latest_version_tag
+
+  .irw_env$cov_metadata_tibble
+}
+
 ## The rankings source's metadata (irw_meta rank_metadata, written by
 ## src/metadata/18_rankings.R): one row per table with counts from the data
 ## (respondents, rows, tasks, items, highest position, duplicate marks) and the
@@ -253,6 +283,28 @@
 
   .irw_env$rank_biblio_version <- latest_version_tag
   .irw_env$rank_biblio_tibble <- filtered_biblio
+  filtered_biblio
+}
+
+# The covariance family's bibliography (irw_meta cov_biblio, first published
+# 2026-11-18), one row per table; cached per irw_meta version like the others.
+.fetch_cov_biblio_table <- function() {
+  dataset <- .irw_open_meta_dataset()
+  latest_version_tag <- dataset$properties$version$tag
+
+  if (!is.null(latest_version_tag) &&
+      exists("cov_biblio_tibble", envir = .irw_env) &&
+      exists("cov_biblio_version", envir = .irw_env) &&
+      identical(.irw_env$cov_biblio_version, latest_version_tag)) {
+    return(.irw_env$cov_biblio_tibble)
+  }
+
+  table <- dataset$table("cov_biblio")
+  biblio_tibble <- table$to_tibble()
+  filtered_biblio <- .irw_filter_rows_to_live_tables(biblio_tibble, source = "cov")
+
+  .irw_env$cov_biblio_version <- latest_version_tag
+  .irw_env$cov_biblio_tibble <- filtered_biblio
   filtered_biblio
 }
 

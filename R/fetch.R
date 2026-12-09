@@ -43,8 +43,9 @@ fetch_single_data <- function(table_id, source = "core", dedup = FALSE,
           # Dedup needs every column -- it groups on id, item and wave -- so
           # `columns` is not pushed down when it is set, and irw_fetch() drops
           # the extra columns afterwards. Same rule as the Python client.
-          .irw_cached_download(tbl, "tables", max_rows = max_rows,
-                               columns = if (dedup) NULL else columns)
+          out <- .irw_cached_download(tbl, "tables", max_rows = max_rows,
+                                      columns = if (dedup) NULL else columns)
+          .irw_check_nonempty_export(out, tbl, table_id)
         },
         warning = function(w) {
           # Both halves of it: the dataset read above warns too, and until
@@ -59,6 +60,8 @@ fetch_single_data <- function(table_id, source = "core", dedup = FALSE,
         # the next warehouse would end in "table does not exist in IRW" for a
         # table that exists.
         if (inherits(e, "irw_bad_columns")) stop(e)
+        # An empty export of a table that has rows is not a shard miss either.
+        if (inherits(e, "irw_empty_export")) stop(e)
         .irw_handle_datasource_error(conditionMessage(e), table_name = table_id, ds_list = ds_list, errors = errors)
         NULL
       }
@@ -160,6 +163,45 @@ fetch_single_data <- function(table_id, source = "core", dedup = FALSE,
   invisible(NULL)
 }
 
+#' Refuse an export that came back empty for a table that has rows
+#'
+#' While Redivis throttles exports, the client can return NULL or a zero-row
+#' frame without raising. Handed back as is, that reads as an empty table. The
+#' table's own row count says otherwise, so stop and say what happened. Not
+#' retried here, for the reason given in fetch_single_data().
+#'
+#' @param df What the download returned.
+#' @param tbl The Redivis table handle, after \code{tbl$get()}.
+#' @param table_id Table name, for the message.
+#' @return \code{df}, unchanged, when it is non-empty or the table is empty.
+#' @keywords internal
+#' @noRd
+.irw_check_nonempty_export <- function(df, tbl, table_id) {
+  if (!is.null(df) && nrow(df) > 0L) {
+    return(df)
+  }
+  expected <- tryCatch(as.numeric(tbl$properties$numRows), error = function(e) NA_real_)
+  if (length(expected) != 1L) expected <- NA_real_
+  if (!is.null(df) && (is.na(expected) || expected == 0)) {
+    return(df)
+  }
+  stop(structure(
+    class = c("irw_empty_export", "error", "condition"),
+    list(
+      message = sprintf(
+        paste0(
+          "Redivis returned %s for table %s, which has %s rows. This usually means ",
+          "exports are being throttled; wait a few minutes and fetch it again."
+        ),
+        if (is.null(df)) "nothing" else "zero rows",
+        shQuote(table_id),
+        if (is.na(expected)) "an unknown number of" else format(expected, big.mark = ",")
+      ),
+      call = NULL
+    )
+  ))
+}
+
 #' Check `max_rows`/`columns` and normalise them
 #'
 #' The messages match the Python client's (`_validate_pushdown`), because the
@@ -218,7 +260,7 @@ fetch_single_data <- function(table_id, source = "core", dedup = FALSE,
 #' Silence it with `options(irw.source_note = FALSE)` or `IRW_SOURCE_NOTE=0`.
 #'
 #' @param name Character vector of one or more table names (IRW table IDs).
-#' @param source Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"} (conjoint experiments; see \code{\link{irw_conj_long}}), or \code{"rank"} (rankings; see \code{\link{irw_rank_compress}}).
+#' @param source Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"} (conjoint experiments; see \code{\link{irw_conj_long}}), or \code{"rank"} (rankings; see \code{\link{irw_rank_compress}}). \code{"cov"} is the covariance family: a published matrix from it is returned as published, and the name of a core table returns that table's item-by-item correlation or covariance matrix in the same layout, computed by [irw_cov_compute()] with \code{cov_args}; turn either into a square matrix with [irw_cov2matrix()].
 #' @param sim Deprecated. Use \code{source = "sim"} instead.
 #' @param dedup Logical, optional. If TRUE, deduplicates responses based on timing variables. Defaults to FALSE.
 #'   If a \code{date} column is present, no deduplication is performed.
@@ -231,12 +273,21 @@ fetch_single_data <- function(table_id, source = "core", dedup = FALSE,
 #'   export quota -- which is the point: 326 IRW tables are over a million rows,
 #'   and a cap applied after the download has already cost the quota. A slice is
 #'   never written to the disk cache, because it cannot stand in for the table;
-#'   a cached whole table does serve a slice.
+#'   a cached whole table does serve a slice. The rows are the first
+#'   \code{max_rows} in the table's stored order, not a random sample, and that
+#'   order can track the outcome: the first 20,000 rows of
+#'   \code{narcissistic_personality_inventory} all have \code{resp = 1}. Do not
+#'   generalise from a slice to the table.
 #' @param columns Character vector, optional. Fetch only these columns, also
 #'   pushed to Redivis. A column the table does not have is an error. Ignored
 #'   for the download when \code{dedup = TRUE} (deduplication needs every
 #'   column); the columns are then dropped after deduplicating.
 #' @param resp Logical, optional. If TRUE, returns response matrix via \code{irw_long2resp()}. Defaults to FALSE.
+#' @param cov_args List, optional. With \code{source = "cov"}, the arguments
+#'   passed to [irw_cov_compute()]: \code{method} (\code{"pearson"},
+#'   \code{"spearman"}, \code{"kendall"}, \code{"polychoric"},
+#'   \code{"tetrachoric"}, or a function of your own), \code{type}
+#'   (\code{"cor"} or \code{"cov"}), \code{use} and \code{max_items}.
 #'
 #' @return If a single name is provided, returns a tibble. If multiple, returns a named list
 #'         of tibbles (or error messages, if retrieval failed).
@@ -253,6 +304,10 @@ fetch_single_data <- function(table_id, source = "core", dedup = FALSE,
 #' irw_fetch("neurips_2020", max_rows = 100)
 #' irw_fetch("neurips_2020", columns = c("id", "item", "resp"), max_rows = 1000)
 #'
+#' # An item correlation matrix, computed from the table
+#' m <- irw_fetch("environment_ltm", source = "cov", cov_args = list(method = "polychoric"))
+#' irw_cov2matrix(m)$matrix
+#'
 #' # Deduplicated
 #' irw_fetch("pks_probability", dedup = TRUE)
 #'
@@ -266,7 +321,7 @@ fetch_single_data <- function(table_id, source = "core", dedup = FALSE,
 #' @export
 irw_fetch <- function(name, source = "core", dedup = FALSE, max_rows = NULL,
                       columns = NULL, sim = FALSE, comp = FALSE, nom = FALSE,
-                      resp = FALSE) {
+                      resp = FALSE, cov_args = list()) {
   if (missing(name)) {
     stop(
       "Please provide the IRW table name(s) to fetch.\n",
@@ -275,12 +330,43 @@ irw_fetch <- function(name, source = "core", dedup = FALSE, max_rows = NULL,
     )
   }
 
+  # source = "cov": a published matrix in irw_cov is returned as published; any
+  # other name is a core table whose item matrix is computed (irw_cov_compute()).
+  # Derived matrices are never stored in the IRW (Ben, 2026-11-17).
+  compute_cov <- identical(source, "cov")
+  if (compute_cov) {
+    if (resp) stop("resp = TRUE and source = \"cov\" ask for two different things.", call. = FALSE)
+    if (!is.null(max_rows)) {
+      stop("max_rows is not allowed with source = \"cov\": it keeps the first rows in stored order, ",
+           "not a sample, so a matrix computed from it is biased.", call. = FALSE)
+    }
+    if (!is.list(cov_args)) stop("cov_args must be a list, e.g. list(method = \"polychoric\").", call. = FALSE)
+    source <- "core"
+    # Only id/item/resp are needed, so only they are exported -- unless dedup,
+    # which groups on wave and date.
+    if (!dedup) columns <- c("id", "item", "resp")
+  }
   source <- .irw_resolve_source(source = source, sim = sim, comp = comp, nom = nom)
   bounds <- .irw_check_pushdown(max_rows, columns)
   max_rows <- bounds$max_rows
   columns <- bounds$columns
 
   process_one <- function(nm) {
+    # A published matrix (irw_cov) comes back as published; anything else is a
+    # core table whose matrix is computed below.
+    if (compute_cov && nm %in% .irw_cov_published_names()) {
+      if (length(cov_args)) {
+        warning(sprintf("'%s' is a published matrix; cov_args is ignored.", nm), call. = FALSE)
+      }
+      pub <- fetch_single_data(nm, source = "cov")
+      if (!is.null(pub)) {
+        .irw_source_note(nm, "cov")
+        cov_meta <- .fetch_cov_metadata_table_safe()
+        pub <- .irw_cov_order_rows(pub, cov_meta, nm)
+        .irw_cov_overlap_note(nm, cov_meta)
+      }
+      return(pub)
+    }
     dat <- fetch_single_data(nm, source = source, dedup = dedup,
                              max_rows = max_rows, columns = columns)
     # Dedup grouped on columns the caller may not have asked for, so narrow now.
@@ -295,6 +381,9 @@ irw_fetch <- function(name, source = "core", dedup = FALSE, max_rows = NULL,
     # Credit a table found through an intermediary such as openESM (#2421).
     # Never raises and is silent on any failure.
     if (!is.null(dat)) .irw_source_note(nm, source)
+    if (compute_cov && !is.null(dat)) {
+      dat <- do.call(irw_cov_compute, c(list(dat, table = nm), cov_args))
+    }
     if (resp) {
       dat <- tryCatch(
         irw_long2resp(dat),
@@ -332,17 +421,22 @@ irw_fetch <- function(name, source = "core", dedup = FALSE, max_rows = NULL,
 #' \code{domain} (what the study is about; one or more values joined with
 #' \code{";"}, primary first) and \code{choice_object} (what one profile
 #' represents). Both are filters in \code{\link{irw_filter}}, which documents
-#' their vocabularies.
+#' their vocabularies. \code{levels_labelled} is \code{full} when every
+#' attribute holds the level text respondents saw, \code{partial} or
+#' \code{none} when some or all hold only the deposit's codes (columns named
+#' \code{attr_<name>_code}); it is a filter too.
 #'
 #' For \code{source = "rank"} a row is one rankings table: the counts
 #' \code{n_respondents}, \code{n_rows}, \code{n_tasks}, \code{n_items},
-#' \code{max_resp} (highest position marked) and \code{n_duplicate_marks},
+#' \code{max_resp} (highest position marked), \code{n_duplicate_marks} and
+#' \code{n_tied_ballots} (rankings with two items at one position; see
+#' \code{\link{irw_rank_compress}}),
 #' and the design record (\code{method}, \code{seats}, \code{n_positions},
 #' \code{n_candidates}, \code{n_ballots_cast}, \code{n_ballots_with_marks},
 #' \code{jurisdiction}, \code{date}, \code{office}, ...), whose codes are
 #' documented in the irw repo's \code{data/rankings/README.md}.
 #'
-#' @param source Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"} (conjoint experiments; see \code{\link{irw_conj_long}}), or \code{"rank"} (rankings; see \code{\link{irw_rank_compress}}).
+#' @param source Character. The data family: \code{"core"} (default), \code{"nom"}, \code{"sim"}, \code{"comp"}, \code{"conj"} (conjoint experiments; see \code{\link{irw_conj_long}}), \code{"rank"} (rankings; see \code{\link{irw_rank_compress}}), or \code{"cov"} (published correlation and covariance matrices: one row per matrix, that is per table and \code{group}, with \code{n_vars}, \code{n_obs}, \code{stat}, \code{has_sd}, \code{has_mean}, \code{min_eigenvalue}, \code{is_pd}, \code{n_missing_cells} and the matrix's record: \code{matrix_type}, \code{missing}, \code{population}, \code{source_citation}, \code{source_location}, \code{via}, \code{capture}, \code{verified}, \code{licence}, \code{licence_source}, \code{notes}).
 #' @param sim Deprecated. Use \code{source = "sim"} instead.
 #' @param comp Deprecated. Use \code{source = "comp"} instead.
 #' @param nom Deprecated. Use \code{source = "nom"} instead.
@@ -357,6 +451,7 @@ irw_metadata <- function(source = "core", sim = FALSE, comp = FALSE, nom = FALSE
   if (source == "nom")  return(.fetch_nominal_metadata_table())
   if (source == "conj") return(.fetch_conj_metadata_table())
   if (source == "rank") return(.fetch_rank_metadata_table())
+  if (source == "cov")  return(.fetch_cov_metadata_table())
   .fetch_metadata_table()
 }
 
@@ -409,4 +504,9 @@ irw_tags <- function(tables = NULL, source = "core") {
 }
 
 
-
+#' Names of the published matrices in irw_cov (empty if it cannot be listed)
+#' @keywords internal
+#' @noRd
+.irw_cov_published_names <- function() {
+  tryCatch(irw_list_tables(source = "cov")$name, error = function(e) character(0))
+}

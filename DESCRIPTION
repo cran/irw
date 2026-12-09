@@ -1,7 +1,7 @@
 Package: irw
 Type: Package
 Title: Access and Analyze Data from the Item Response Warehouse
-Version: 1.4.0
+Version: 1.5.0
 Authors@R: c(
   person("Hansol", "Lee", email = "hansol@stanford.edu", role = c("aut", "cph")),
 	person("Michael", "Hardy", email = "hardym@stanford.edu",role = c("aut", "cph")),
@@ -20,7 +20,7 @@ Description: Find, download, and analyze datasets from the Item Response
 Depends: R (>= 4.0.0)
 Imports: glue, httr, imv, jsonlite, tibble, tools, utils, stats
 Suggests: arrow, redivis, testthat (>= 3.0.0), withr, evaluate, mirt,
-        gnm, BradleyTerry2
+        gnm, BradleyTerry2, psych
 Additional_repositories: https://redivis.r-universe.dev
 License: MIT + file LICENSE
 Encoding: UTF-8
@@ -32,9 +32,9 @@ Config/Needs/website: rmarkdown, mirt, ltm, psychotools, psych, mokken,
 BugReports: https://github.com/itemresponsewarehouse/Rpkg/issues
 Config/roxygen2/version: 8.0.0
 NeedsCompilation: no
-Packaged: 2026-11-02 13:34:34 UTC; ben
+Packaged: 2026-12-09 13:24:06 UTC; ben
 Author: Hansol Lee [aut, cph],
   Michael Hardy [aut, cph],
   Ben Domingue [aut, cre, cph]
 Repository: CRAN
-Date/Publication: 2026-11-02 14:10:26 UTC
+Date/Publication: 2026-12-09 13:40:02 UTC

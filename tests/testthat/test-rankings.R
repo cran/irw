@@ -37,9 +37,10 @@ test_that("the rank metadata fetcher reads rank_metadata, filtered to live table
   expect_identical(read, "rank_metadata")
 })
 
-# irw_metadata(source = "rank") is a one-line dispatch to the fetcher above; it is
-# not tested through irw_metadata() because test-collections.R's mock of that
-# function outlives its file (Rpkg#187), as test-conjoint.R notes.
+test_that("irw_metadata(source = \"rank\") dispatches to the rank fetcher", {
+  local_mocked_bindings(.fetch_rank_metadata_table = function() tibble::tibble(table = "x"))
+  expect_identical(irw_metadata(source = "rank")$table, "x")
+})
 
 test_that("irw_save_bibtex(source = \"rank\") reads rank_biblio", {
   local_mocked_bindings(
@@ -71,7 +72,6 @@ test_that("irw_info() on a rank table reads rank_biblio", {
 })
 
 test_that("irw_filter(source = \"rank\") takes license and names the filters it cannot", {
-  local_irw_pristine("irw_metadata")   # test-collections.R's mock of it outlives that file (Rpkg#187)
   local_mocked_bindings(
     .fetch_rank_metadata_table = function() tibble::tibble(
       table = c("a_rank", "b_rank"), n_respondents = c(200, 5000), method = c("irv", "stv")),
@@ -117,6 +117,33 @@ test_that("irw_rank_compress keeps every row of a clean ballot and works without
   expect_false("task" %in% names(out))
 })
 
+test_that("irw_rank_compress stops on a tie by default and names the count", {
+  d <- read_fixture("rank_fixture_ties.csv")
+  expect_error(irw_rank_compress(d), "^2 rankings have a tie")
+  # without dropping repeats, ballot 2's second c02 mark ties with c01
+  expect_error(irw_rank_compress(d, drop_repeats = FALSE), "^3 rankings have a tie")
+  expect_error(irw_rank_compress(d[d$id == 1, ]), "^1 ranking has a tie")
+  expect_error(irw_rank_compress(d, ties = "break"), "should be one of")
+})
+
+test_that("irw_rank_compress(ties = 'keep') gives tied items one dense position", {
+  d <- read_fixture("rank_fixture_ties.csv")
+  out <- irw_rank_compress(d, ties = "keep")
+  expect_equal(out, read_fixture("rank_fixture_ties_keep.csv"), ignore_attr = TRUE)
+  expect_type(out$resp, "integer")
+  out2 <- irw_rank_compress(d, drop_repeats = FALSE, ties = "keep")
+  expect_equal(out2, read_fixture("rank_fixture_ties_keep_repeats.csv"), ignore_attr = TRUE)
+})
+
+test_that("irw_rank_compress does not depend on input row order", {
+  d <- read_fixture("rank_fixture_ties.csv")
+  rev_d <- d[rev(seq_len(nrow(d))), ]
+  expect_equal(irw_rank_compress(rev_d, ties = "keep"), irw_rank_compress(d, ties = "keep"),
+               ignore_attr = TRUE)
+  f <- read_fixture("rank_fixture.csv")
+  expect_equal(irw_rank_compress(f[rev(seq_len(nrow(f))), ]), irw_rank_compress(f), ignore_attr = TRUE)
+})
+
 test_that("irw_rank_compress refuses what is not a rankings table", {
   expect_error(irw_rank_compress(data.frame(id = 1, item = "a")), "missing resp")
   expect_error(irw_rank_compress(data.frame(id = 1, item = "a", resp = 0)), "positive integer")
@@ -138,9 +165,6 @@ local_two_rank_shards <- function(env = parent.frame()) {
     list(user = "datapages", dataset = "irw_rank_2:zzzz")
   )
   local_irw_binding(".irw_datasource_specs", specs, env = env)
-  # Earlier files' mocks of these outlive them (helper-redivis.R); the shard
-  # tests need the real ones.
-  local_irw_pristine(c(".initialize_datasource", ".irw_open_dataset", ".irw_env"), env = env)
   withr::defer(suppressWarnings(rm(
     list = c("rank_datasource", "rank_datasource_fingerprint"), envir = irw:::.irw_env
   )), envir = env)
@@ -150,8 +174,7 @@ test_that(".initialize_datasource(\"rank\") opens every rank shard, cached, sear
   local_two_rank_shards()
   opened <- character(0)
   local_mocked_bindings(
-    .irw_open_dataset = function(spec) { opened <<- c(opened, spec$dataset); spec$dataset },
-    .env = asNamespace("irw")
+    .irw_open_dataset = function(spec) { opened <<- c(opened, spec$dataset); spec$dataset }
   )
   ds <- irw:::.initialize_datasource("rank")
   expect_equal(ds, list("irw_rank:93f5", "irw_rank_2:zzzz"))
@@ -169,8 +192,7 @@ test_that("an unreleased rank shard is skipped with a warning rather than failin
         stop("[403 insufficient_scope] missing the required scope(s): data.edit")
       }
       spec$dataset
-    },
-    .env = asNamespace("irw")
+    }
   )
   expect_warning(ds <- irw:::.initialize_datasource("rank"), "unavailable IRW datasource")
   expect_equal(ds, list("irw_rank:93f5"))
@@ -184,8 +206,7 @@ test_that("irw_list_tables(source = \"rank\") flags a table name present in two 
   local_mocked_bindings(
     .initialize_datasource = function(source = "core", ...) {
       list(fake_ds(c("alpha_2024", "shared_2025")), fake_ds(c("shared_2025", "zeta_2026")))
-    },
-    .env = asNamespace("irw")
+    }
   )
   expect_warning(out <- irw_list_tables(source = "rank"),
                  "appear in more than one rank shard: shared_2025")
@@ -196,16 +217,12 @@ test_that("rank shards are pinnable", {
   expect_true("irw_rank" %in% names(irw:::.irw_pinnable_specs()))
 })
 
-# Last in the file: local_mocked_bindings() does not restore a mocked
-# `.initialize_datasource` (helper-redivis.R), and the shard tests above need
-# the real one.
 test_that("irw_fetch(dedup = TRUE) leaves a rankings table alone", {
   d <- tibble::tibble(id = c(1, 1), task = 1, item = c("c01", "c01"), resp = c(1, 2))
   local_mocked_bindings(
     .initialize_datasource = function(source = "core", ...) list(list(get = function() NULL,
       table = function(name) list(get = function() NULL))),
-    .irw_cached_download = function(...) d,
-    .env = asNamespace("irw"))
+    .irw_cached_download = function(...) d)
   expect_message(out <- fetch_single_data("x_rank", source = "rank", dedup = TRUE),
                  "duplicate marks as recorded")
   expect_equal(nrow(out), 2L)
